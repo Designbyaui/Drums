@@ -1,0 +1,10 @@
+# Repos on ainult see, mis on praegu kasutusel: STM32 + Arduino Mega
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/pinout.md
+!/schematic.md
+!/drum_trigger/
+!/stm32/
+/stm32/ref/

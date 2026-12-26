@@ -1,0 +1,197 @@
+diff --git a/CM7/Inc/main.h b/CM7/Inc/main.h
+index 983fc60..270dea1 100644
+--- a/CM7/Inc/main.h
++++ b/CM7/Inc/main.h
+@@ -113,6 +113,7 @@ extern __IO uint32_t SdmmcTest;
+ #endif /* USE_FULL_ASSERT */
+ 
+ /* Exported functions ------------------------------------------------------- */
++void DrumPad_demo (void);
+ void Touchscreen_demo1 (void);
+ void Touchscreen_demo2 (void);
+ void LCD_demo (void);
+diff --git a/CM7/Src/audio_play.c b/CM7/Src/audio_play.c
+index 10e9d92..c130c3b 100644
+--- a/CM7/Src/audio_play.c
++++ b/CM7/Src/audio_play.c
+@@ -74,8 +74,11 @@ __IO uint32_t uwPauseEnabledStatus = 0;
+ uint32_t bytesread;
+ 
+ static uint32_t AudioFreq[9] ={8000 , 11025, 16000, 22050, 32000, 44100, 48000, 96000, 192000};
+-uint32_t JoyState;
++extern __IO uint32_t JoyPinPressed;  /* set by BSP_JOY_Callback() in joystick.c */
+ BSP_AUDIO_Init_t* AudioPlayInit;
++/* Optional mixer hook. When non-null the DMA callbacks hand the buffer
++   halves to it instead (drumpad.c). half 0 = first half. */
++void (*AudioOutHook)(uint32_t half) = 0;
+ /* Private function prototypes -----------------------------------------------*/
+ static void Audio_SetHint(void);
+ static uint32_t GetData(void *pdata, uint32_t offset, uint8_t *pbuf, uint32_t NbrOfData);
+@@ -156,6 +159,8 @@ void AudioPlay_demo (void)
+   while (1)
+   {
+     AUDIO_Process();
++    uint32_t JoyState = JoyPinPressed;
++    JoyPinPressed = 0;
+     switch (JoyState)
+     {
+       case JOY_UP:
+@@ -423,6 +428,7 @@ static uint32_t GetData(void *pdata, uint32_t offset, uint8_t *pbuf, uint32_t Nb
+   */
+ void BSP_AUDIO_OUT_TransferComplete_CallBack(uint32_t Instance)
+ {
++  if (AudioOutHook) { AudioOutHook(1U); return; }
+     if(audio_state == AUDIO_STATE_PLAYING)
+   {
+     /* allows AUDIO_Process() to refill 2nd part of the buffer  */
+@@ -437,6 +443,7 @@ void BSP_AUDIO_OUT_TransferComplete_CallBack(uint32_t Instance)
+   */
+ void BSP_AUDIO_OUT_HalfTransfer_CallBack(uint32_t Instance)
+ {
++  if (AudioOutHook) { AudioOutHook(0U); return; }
+     if(audio_state == AUDIO_STATE_PLAYING)
+   {
+     /* allows AUDIO_Process() to refill 1st part of the buffer  */
+diff --git a/CM7/Src/audio_record.c b/CM7/Src/audio_record.c
+index e159dbb..003d42f 100644
+--- a/CM7/Src/audio_record.c
++++ b/CM7/Src/audio_record.c
+@@ -68,6 +68,11 @@ typedef enum {
+ }BUFFER_StateTypeDef;
+ /* Private functions ---------------------------------------------------------*/
+ 
++
++/* Optional capture hooks (drumpad.c). Defined here so that file keeps
++   no dependency on this one. */
++void (*AudioInHalfHook)(void) = 0;
++void (*AudioInFullHook)(void) = 0;
+ /**
+   * @brief Test Audio record.
+   *   The main objective of this test is to check the hardware connection of the
+@@ -150,6 +155,7 @@ void AudioRecord_demo(void)
+   */
+ void  BSP_AUDIO_IN_TransferComplete_CallBack(uint32_t Instance)
+ {
++  if (AudioInFullHook) { AudioInFullHook(); return; }
+     if(Instance == 1U)
+   {
+     /* Invalidate Data Cache to get the updated content of the SRAM*/
+@@ -178,6 +184,7 @@ void  BSP_AUDIO_IN_TransferComplete_CallBack(uint32_t Instance)
+   */
+ void BSP_AUDIO_IN_HalfTransfer_CallBack(uint32_t Instance)
+ {
++  if (AudioInHalfHook) { AudioInHalfHook(); return; }
+     if(Instance == 1U)
+   {
+     /* Invalidate Data Cache to get the updated content of the SRAM*/
+diff --git a/CM7/Src/main.c b/CM7/Src/main.c
+index 3e757ec..d14a181 100644
+--- a/CM7/Src/main.c
++++ b/CM7/Src/main.c
+@@ -62,6 +62,7 @@ static void CPU_CACHE_Enable(void);
+ 
+ BSP_DemoTypedef  BSP_examples[]=
+ {
++  {DrumPad_demo, "DRUM PADS", 0},
+   {Joystick_demo, "JOYSTICK EXTI", 0},
+   {Touchscreen_demo1, "TOUCHSCREEN DEMO1", 0},
+   {Touchscreen_demo2, "TOUCHSCREEN DEMO2", 0},
+@@ -128,25 +129,11 @@ int main(void)
+   UTIL_LCD_SetFuncDriver(&LCD_Driver);
+   UTIL_LCD_SetFont(&UTIL_LCD_DEFAULT_FONT);
+   Display_DemoDescription();
+-  /* Wait For User inputs */
+-  while (1)
+-  {
+-    if(ButtonState == 1)
+-    {
+-      HAL_Delay(400);
+-      ButtonState = 0;
+-      BSP_examples[DemoIndex++].DemoFunc();
+-
+-      HAL_Delay(100);
+-
+-      if(DemoIndex >= COUNT_OF_EXAMPLE(BSP_examples))
+-      {
+-        NbLoop++;
+-        DemoIndex = 0;
+-      }
+-      Display_DemoDescription();
+-    }
+-  }
++  /* Straight into the drum module. It never returns, so the BSP demo menu
++     and the other example screens are unreachable. */
++  DrumPad_demo();
++
++  while (1) { }
+ 
+ }
+ 
+diff --git a/STM32CubeIDE/CM7/.project b/STM32CubeIDE/CM7/.project
+index 3880ad2..447026d 100644
+--- a/STM32CubeIDE/CM7/.project
++++ b/STM32CubeIDE/CM7/.project
+@@ -260,24 +260,24 @@
+ 			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/Components/mt25tl01g/mt25tl01g.c</locationURI>
+ 		</link>
+ 		<link>
+-			<name>Drivers/BSP/Components/otm8009a.c</name>
++			<name>Drivers/BSP/Components/nt35510.c</name>
+ 			<type>1</type>
+-			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/Components/otm8009a/otm8009a.c</locationURI>
++			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/Components/nt35510/nt35510.c</locationURI>
+ 		</link>
+ 		<link>
+-			<name>Drivers/BSP/Components/otm8009a_reg.c</name>
++			<name>Drivers/BSP/Components/nt35510_reg.c</name>
+ 			<type>1</type>
+-			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/Components/otm8009a/otm8009a_reg.c</locationURI>
++			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/Components/nt35510/nt35510_reg.c</locationURI>
+ 		</link>
+ 		<link>
+-			<name>Drivers/BSP/Components/nt35510.c</name>
++			<name>Drivers/BSP/Components/otm8009a.c</name>
+ 			<type>1</type>
+-			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/Components/nt35510/nt35510.c</locationURI>
++			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/Components/otm8009a/otm8009a.c</locationURI>
+ 		</link>
+ 		<link>
+-			<name>Drivers/BSP/Components/nt35510_reg.c</name>
++			<name>Drivers/BSP/Components/otm8009a_reg.c</name>
+ 			<type>1</type>
+-			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/Components/nt35510/nt35510_reg.c</locationURI>
++			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/Components/otm8009a/otm8009a_reg.c</locationURI>
+ 		</link>
+ 		<link>
+ 			<name>Drivers/BSP/Components/ov5640.c</name>
+@@ -354,6 +354,11 @@
+ 			<type>1</type>
+ 			<locationURI>PARENT-6-PROJECT_LOC/Drivers/BSP/STM32H747I-DISCO/stm32h747i_discovery_ts.c</locationURI>
+ 		</link>
++		<link>
++			<name>Example/User/CM7/analog_audio_record.c</name>
++			<type>1</type>
++			<locationURI>PARENT-2-PROJECT_LOC/CM7/Src/analog_audio_record.c</locationURI>
++		</link>
+ 		<link>
+ 			<name>Example/User/CM7/audio_play.c</name>
+ 			<type>1</type>
+@@ -365,14 +370,14 @@
+ 			<locationURI>PARENT-2-PROJECT_LOC/CM7/Src/audio_record.c</locationURI>
+ 		</link>
+ 		<link>
+-			<name>Example/User/CM7/analog_audio_record.c</name>
++			<name>Example/User/CM7/camera.c</name>
+ 			<type>1</type>
+-			<locationURI>PARENT-2-PROJECT_LOC/CM7/Src/analog_audio_record.c</locationURI>
++			<locationURI>PARENT-2-PROJECT_LOC/CM7/Src/camera.c</locationURI>
+ 		</link>
+ 		<link>
+-			<name>Example/User/CM7/camera.c</name>
++			<name>Example/User/CM7/drumpad.c</name>
+ 			<type>1</type>
+-			<locationURI>PARENT-2-PROJECT_LOC/CM7/Src/camera.c</locationURI>
++			<locationURI>PARENT-2-PROJECT_LOC/CM7/Src/drumpad.c</locationURI>
+ 		</link>
+ 		<link>
+ 			<name>Example/User/CM7/joystick.c</name>
