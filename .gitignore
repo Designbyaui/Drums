@@ -1,4 +1,4 @@
-# Repos on ainult see, mis on praegu kasutusel: STM32 + Arduino Mega
+# Only what is currently in use is tracked: STM32 + Arduino Mega
 /*
 !/.gitignore
 !/.gitattributes
@@ -7,4 +7,5 @@
 !/schematic.md
 !/drum_trigger/
 !/stm32/
+!/docs/
 /stm32/ref/
